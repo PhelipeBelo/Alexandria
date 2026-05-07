@@ -1,94 +1,66 @@
+// tests/integration/users.test.js
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import request from 'supertest';
 import app from '../../server.js';
 import { clearDatabase, closeDatabase } from '../helpers/db.js';
+import { adminToken, userToken } from '../helpers/auth.js';
 
-// ✅ fecha o pool só uma vez, depois de todos os describes
-afterAll(async () => {
-  await closeDatabase();
-});
-
-describe('POST /api/auth/register', () => {
-  beforeEach(async () => {
-    await clearDatabase();
-  });
-
-  it('deve registrar um novo usuário e retornar 201', async () => {
-    const res = await request(app).post('/api/auth/register').send({
-      name: 'Teste',
-      email: 'teste@email.com',
-      password: 'senha123',
+describe('GET /api/users', () => {
+    beforeEach(async () => {
+        await clearDatabase();
     });
 
-    expect(res.status).toBe(201);
-    expect(res.body).toHaveProperty('user');
-    expect(res.body.user).toHaveProperty('id');
-    expect(res.body.user).not.toHaveProperty('password');
-  });
+    afterAll(closeDatabase);
 
-  it('deve retornar 409 ao registrar e-mail já existente', async () => {
-    await request(app).post('/api/auth/register').send({
-      name: 'Primeiro',
-      email: 'duplicado@email.com',
-      password: 'senha123',
+    it('deve retornar 403 para usuário com role user', async () => {
+        const res = await request(app)
+            .get('/api/users')
+            .set('Authorization', `Bearer ${userToken()}`);
+
+        expect(res.status).toBe(403);
     });
 
-    const res = await request(app).post('/api/auth/register').send({
-      name: 'Segundo',
-      email: 'duplicado@email.com',
-      password: 'outrasenha',
+    it('deve retornar lista paginada para admin', async () => {
+        // Cria dois usuários para verificar a paginação
+        await request(app).post('/api/auth/register').send({ name: 'A', email: 'a@t.com', password: '123456' });
+        await request(app).post('/api/auth/register').send({ name: 'B', email: 'b@t.com', password: '123456' });
+
+        const res = await request(app)
+            .get('/api/users?page=1&limit=10')
+            .set('Authorization', `Bearer ${adminToken()}`);
+
+        expect(res.status).toBe(200);
+        expect(res.body).toHaveProperty('data');
+        expect(res.body).toHaveProperty('total');
+        expect(res.body).toHaveProperty('page');
+        expect(res.body).toHaveProperty('limit');
+        expect(Array.isArray(res.body.data)).toBe(true);
     });
 
-    expect(res.status).toBe(409);
-  });
+    it('deve respeitar o parâmetro limit na paginação', async () => {
+        await request(app).post('/api/auth/register').send({ name: 'U1', email: 'u1@t.com', password: '123456' });
+        await request(app).post('/api/auth/register').send({ name: 'U2', email: 'u2@t.com', password: '123456' });
+        await request(app).post('/api/auth/register').send({ name: 'U3', email: 'u3@t.com', password: '123456' });
 
-  it('deve retornar 400 quando campos obrigatórios estão ausentes', async () => {
-    const res = await request(app).post('/api/auth/register').send({
-      email: 'semsenha@email.com',
+        const res = await request(app)
+            .get('/api/users?page=1&limit=2')
+            .set('Authorization', `Bearer ${adminToken()}`);
+
+        expect(res.status).toBe(200);
+        expect(res.body.data.length).toBeLessThanOrEqual(2);
+        expect(res.body.limit).toBe(2);
     });
 
-    expect(res.status).toBe(400);
-    expect(res.body).toHaveProperty('message');
-  });
-});
-
-describe('POST /api/auth/login', () => {
-  beforeEach(async () => {
-    await clearDatabase();
-    await request(app).post('/api/auth/register').send({
-      name: 'Login User',
-      email: 'login@test.com',
-      password: 'correta123',
-    });
-  });
-
-  it('deve autenticar com credenciais corretas e retornar token JWT', async () => {
-    const res = await request(app).post('/api/auth/login').send({
-      email: 'login@test.com',
-      password: 'correta123',
+    it('deve retornar 401 sem token', async () => {
+        const res = await request(app).get('/api/users');
+        expect(res.status).toBe(401);
     });
 
-    expect(res.status).toBe(200);
-    expect(res.body).toHaveProperty('token');
-    expect(typeof res.body.token).toBe('string');
-    expect(res.body.user.role).toBe('user');
-  });
+    it('deve retornar 404 ao buscar usuário inexistente', async () => {
+        const res = await request(app)
+            .get('/api/users/99999')
+            .set('Authorization', `Bearer ${adminToken()}`);
 
-  it('deve retornar 401 com senha incorreta', async () => {
-    const res = await request(app).post('/api/auth/login').send({
-      email: 'login@test.com',
-      password: 'senhaerrada',
+        expect(res.status).toBe(404);
     });
-
-    expect(res.status).toBe(401);
-  });
-
-  it('deve retornar 401 com e-mail inexistente', async () => {
-    const res = await request(app).post('/api/auth/login').send({
-      email: 'naoexiste@test.com',
-      password: 'qualquer',
-    });
-
-    expect(res.status).toBe(401);
-  });
 });
